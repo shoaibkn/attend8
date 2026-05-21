@@ -1,0 +1,31 @@
+BEGIN TRY
+
+BEGIN TRAN;
+
+-- CreateTable
+CREATE TABLE [dbo].[Break] (
+    [id] NVARCHAR(1000) NOT NULL,
+    [attendanceId] NVARCHAR(1000) NOT NULL,
+    [startTime] DATETIME2 NOT NULL CONSTRAINT [Break_startTime_df] DEFAULT CURRENT_TIMESTAMP,
+    [endTime] DATETIME2,
+    [type] NVARCHAR(1000) NOT NULL CONSTRAINT [Break_type_df] DEFAULT 'LUNCH',
+    [createdAt] DATETIME2 NOT NULL CONSTRAINT [Break_createdAt_df] DEFAULT CURRENT_TIMESTAMP,
+    [updatedAt] DATETIME2 NOT NULL,
+    CONSTRAINT [Break_pkey] PRIMARY KEY CLUSTERED ([id])
+);
+
+-- AddForeignKey
+ALTER TABLE [dbo].[Break] ADD CONSTRAINT [Break_attendanceId_fkey] FOREIGN KEY ([attendanceId]) REFERENCES [dbo].[Attendance]([id]) ON DELETE NO ACTION ON UPDATE CASCADE;
+
+COMMIT TRAN;
+
+END TRY
+BEGIN CATCH
+
+IF @@TRANCOUNT > 0
+BEGIN
+    ROLLBACK TRAN;
+END;
+THROW
+
+END CATCH

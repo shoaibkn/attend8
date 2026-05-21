@@ -1,0 +1,247 @@
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlserver"
+  url      = env("DATABASE_URL")
+}
+
+
+model User {
+  id                 String    @id
+  name               String
+  email              String
+  emailVerified      Boolean   @default(false)
+  image              String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  role               String?
+  banned             Boolean?  @default(false)
+  banReason          String?
+  banExpires         DateTime?
+  mustChangePassword Boolean?  @default(true)
+  employeeId         String?
+  departmentId       String?
+  department         Department? @relation(fields: [departmentId], references: [id])
+  attendances        Attendance[]
+  sessions           Session[]
+  accounts           Account[]
+  leaveRequests      LeaveRequest[] @relation("UserLeaves")
+  approvedLeaves     LeaveRequest[] @relation("ApprovedLeaves")
+  leaveBalances      LeaveBalance[]
+  shifts             Shift[]
+
+  @@unique([email])
+  @@map("user")
+}
+
+model Session {
+  id             String   @id
+  expiresAt      DateTime
+  token          String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  ipAddress      String?
+  userAgent      String?
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  impersonatedBy String?
+
+  @@unique([token])
+  @@index([userId])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+model Jwks {
+  id         String    @id
+  publicKey  String
+  privateKey String
+  createdAt  DateTime
+  expiresAt  DateTime?
+
+  @@map("jwks")
+}
+
+model Department {
+  id      String            @id @default(cuid())
+  name    String            @unique
+  devices BiometricDevice[]
+  users   User[]
+}
+
+model BiometricDevice {
+  id             String   @id @default(cuid())
+  name           String                         // Human label e.g. "Main Gate"
+  serialNumber   String?                         // From device hardware (Unique index handled manually)
+  ipAddress      String                         // For server→device commands (PULL mode)
+  port           Int      @default(4370)
+  location       String
+  deviceType     String   @default("FINGERPRINT")   // DeviceType enum values
+  connectionMode String   @default("PUSH")          // ConnectionMode enum values
+  status         String   @default("OFFLINE")       // DeviceStatus enum values
+  lastSeenAt     DateTime?
+  lastSyncAt     DateTime?
+  authToken      String?                        // Validated in webhook payloads
+  usageType      String   @default("BOTH")      // DeviceUsageType enum values
+  gracePeriod    Int      @default(10)          // minutes
+  isActive       Boolean  @default(true)
+  departmentId   String?
+  department     Department? @relation(fields: [departmentId], references: [id])
+  punchLogs      PunchLog[]
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([serialNumber])
+  @@index([status])
+}
+
+model PunchLog {
+  id           String          @id @default(cuid())
+  device       BiometricDevice @relation(fields: [deviceId], references: [id])
+  deviceId     String
+  employeeId   String                             // ID enrolled on the device
+  punchTime    DateTime                           // Stored in UTC
+  punchType    String   @default("UNKNOWN")       // PunchType enum values
+  inputType    String   @default("FINGERPRINT")   // InputType enum values
+  temperature  Float?
+  isProcessed  Boolean  @default(false)           // false = not yet converted to Attendance
+  rawPayload   String?  @db.NVarChar(Max)         // JSON.stringify(webhookBody) — no Json type in SQL Server
+  processingError String?                         // Error message if processing failed
+  createdAt    DateTime @default(now())
+
+  @@index([deviceId, punchTime])
+  @@index([employeeId, punchTime])
+  @@index([isProcessed])                          // Critical — processing job queries this constantly
+  @@unique([deviceId, employeeId, punchTime])
+}
+
+model Attendance {
+  id                String    @id @default(cuid())
+  user              User      @relation(fields: [userId], references: [id])
+  userId            String
+  date              DateTime  @db.Date                 // The logical workday date
+  clockIn           DateTime?
+  clockOut          DateTime?
+  status            String    @default("PRESENT")      // PRESENT, ABSENT, LATE, HALF_DAY
+  source            String    @default("MANUAL")       // MANUAL, BIOMETRIC
+  totalWorkMinutes  Int?                                // Computed: clockOut - clockIn - breaks
+  totalBreakMinutes Int?                                // Computed: sum of break durations
+  breaks            Break[]
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([userId, date])
+  @@index([userId, date])
+}
+
+model Break {
+  id           String     @id @default(cuid())
+  attendance   Attendance @relation(fields: [attendanceId], references: [id])
+  attendanceId String
+  startTime    DateTime   @default(now())
+  endTime      DateTime?
+  type         String     @default("BREAK")   // BREAK, LUNCH, TEA
+  source       String     @default("MANUAL")  // MANUAL, BIOMETRIC
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+}
+
+model LeaveRequest {
+  id           String    @id @default(cuid())
+  user         User      @relation("UserLeaves", fields: [userId], references: [id])
+  userId       String
+  type         String    @default("ANNUAL") // LeaveType enum values
+  status       String    @default("PENDING") // LeaveStatus enum values
+  startDate    DateTime
+  endDate      DateTime
+  reason       String?
+  approvedBy   User?     @relation("ApprovedLeaves", fields: [approvedById], references: [id], onUpdate: NoAction, onDelete: NoAction)
+  approvedById String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([status])
+}
+
+model LeaveBalance {
+  id        String   @id @default(cuid())
+  user      User     @relation(fields: [userId], references: [id])
+  userId    String
+  type      String   @default("ANNUAL") // LeaveType enum values
+  balance   Float    @default(0)
+  year      Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, type, year])
+}
+
+model Holiday {
+  id          String   @id @default(cuid())
+  name        String
+  date        DateTime @unique @db.Date
+  isRecurring Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model ShiftTemplate {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  startTime   String   // format "HH:mm"
+  endTime     String   // format "HH:mm"
+  color       String   @default("#3b82f6")
+  isActive    Boolean  @default(true)
+  shifts      Shift[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Shift {
+  id              String        @id @default(cuid())
+  user            User          @relation(fields: [userId], references: [id])
+  userId          String
+  template        ShiftTemplate @relation(fields: [shiftTemplateId], references: [id])
+  shiftTemplateId String
+  date            DateTime      @db.Date
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([userId, date])
+  @@index([userId, date])
+}
